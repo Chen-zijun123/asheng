@@ -1,0 +1,102 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "阿笙",
+  "version": "0.10.0",
+  "identifier": "com.novadesk.personal",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "阿笙",
+        "width": 1380,
+        "height": 860,
+        "minWidth": 1120,
+        "minHeight": 720,
+        "center": true
+      },
+      {
+        "label": "floating",
+        "url": "index.html#floating",
+        "title": "阿笙 · 悬浮待办",
+        "width": 340,
+        "height": 500,
+        "minWidth": 320,
+        "minHeight": 86,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": true
+      },
+      {
+        "label": "reminder",
+        "url": "index.html#reminder",
+        "title": "阿笙 · 提醒",
+        "width": 440,
+        "height": 318,
+        "minWidth": 400,
+        "minHeight": 290,
+        "maxWidth": 520,
+        "maxHeight": 380,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": true
+      },
+      {
+        "label": "companion",
+        "url": "index.html#companion",
+        "title": "阿笙 · 桌面伙伴",
+        "width": 190,
+        "height": 250,
+        "minWidth": 170,
+        "minHeight": 220,
+        "maxWidth": 440,
+        "maxHeight": 540,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$AUDIO/**", "$MUSIC/**", "$DOWNLOAD/**", "$DOCUMENT/**", "$DESKTOP/**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "Zijun",
+    "copyright": "© 2026 Zijun",
+    "shortDescription": "Made by Zijun · 本地优先个人工作台",
+    "longDescription": "一款由 Zijun 创作的本地优先个人工作台，名称可由使用者自由设置。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
