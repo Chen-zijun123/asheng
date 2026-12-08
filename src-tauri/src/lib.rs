@@ -1,5 +1,8 @@
+mod voice;
+
 use std::fs;
 use tauri::Manager;
+use voice::{clear_voice_secret, save_voice_secret, voice_proxy, voice_secret_status};
 
 #[cfg(desktop)]
 use tauri::{
@@ -239,7 +242,11 @@ pub fn run() {
             toggle_reminder_window,
             toggle_companion_window,
             show_main_window,
-            set_display_name
+            set_display_name,
+            voice_secret_status,
+            save_voice_secret,
+            clear_voice_secret,
+            voice_proxy
         ]);
 
     #[cfg(desktop)]
