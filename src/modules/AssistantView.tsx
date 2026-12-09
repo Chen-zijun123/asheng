@@ -2,6 +2,8 @@ import { FilesetResolver, HandLandmarker, type NormalizedLandmark } from "@media
 import { Dispatch, FormEvent, PointerEvent as ReactPointerEvent, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../Icon";
 import type { AppSettings, FocusState, Todo, WeatherNow } from "../models";
+import { chatFailureText, completeChat } from "../assistant/chat";
+import { localAssistantAnswer } from "../assistant/localReply";
 import { transcribeUtterance } from "../voice/cloud";
 import { startUtteranceRecorder, type UtteranceRecorder } from "../voice/recorder";
 import { readVoiceSecretStatus, type VoiceSecretStatus } from "../voice/secrets";
@@ -38,10 +40,11 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   weatherNow: WeatherNow | null;
   onToggleFocus: () => void;
 }) {
-  const [messages, setMessages] = useState<Message[]>([{ id: 1, role: "assistant", text: "系统已就绪。你可以问我今天的待办、天气，或让我开始专注。点击麦克风可以语音提问。" }]);
+  const [messages, setMessages] = useState<Message[]>([{ id: 1, role: "assistant", text: "系统已就绪。待办、天气和专注我直接看本机数据；其他问题会交给对话模型。点击麦克风可以语音提问。" }]);
   const [input, setInput] = useState("");
   const [listening, setListening] = useState(false);
   const [recognizing, setRecognizing] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [voiceHint, setVoiceHint] = useState("");
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -58,6 +61,8 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const utteranceRef = useRef<UtteranceRecorder | null>(null);
   const aliveRef = useRef(true);
+  const messagesRef = useRef(messages);
+  const thinkingRef = useRef(false);
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
   const gestureFrameRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
@@ -71,6 +76,7 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   const mouseDragRef = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null);
   const remaining = useMemo(() => todos.filter((todo) => !todo.completed), [todos]);
 
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => { mirrorRef.current = mirror; }, [mirror]);
   useEffect(() => { panelPositionRef.current = panelPosition; }, [panelPosition]);
 
@@ -211,17 +217,49 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     });
   };
 
+  const appendExchange = (text: string, answer: string) => {
+    const userMessage: Message = { id: Date.now(), role: "user", text };
+    const assistantMessage: Message = { id: Date.now() + 1, role: "assistant", text: answer };
+    setMessages((current) => [...current, userMessage, assistantMessage]);
+    return [...messagesRef.current, userMessage, assistantMessage];
+  };
+
   const respond = (raw: string) => {
     const text = raw.trim();
-    if (!text) return;
-    let answer = "这是本地助手原型。目前我能读取阿笙里的待办、专注状态与实时天气；接入模型 API 后，就能继续处理更开放的问题。";
-    if (/天气|温度/.test(text)) answer = weatherNow ? `${weatherNow.label}现在${weatherNow.condition}，${Math.round(weatherNow.temperature)}度，体感${Math.round(weatherNow.apparentTemperature)}度，湿度${weatherNow.humidity}%。` : "天气还没有连接。你可以先在设置里开启实时天气并选择位置。";
-    else if (/待办|今天|任务/.test(text)) answer = remaining.length ? `今天还有 ${remaining.length} 项待办。优先看这几项：${remaining.slice(0, 3).map((todo) => todo.title).join("、")}。` : "今天的待办已经全部完成，可以安心休息一下。";
-    else if (/专注|番茄|计时/.test(text)) answer = focus.running ? `专注计时正在进行。当前阶段是${focus.mode === "focus" ? "专注" : "休息"}。` : "我已经为你准备好专注计时，点击下方“开始专注”即可开始。";
-    else if (/你好|在吗|hello/i.test(text)) answer = `我在。${settings.assistantName}已就绪，今天也会安静地协助你。`;
-    setMessages((current) => [...current, { id: Date.now(), role: "user", text }, { id: Date.now() + 1, role: "assistant", text: answer }]);
+    if (!text || thinkingRef.current) return;
+    const local = localAssistantAnswer(text, {
+      assistantName: settings.assistantName,
+      remainingTitles: remaining.map((todo) => todo.title),
+      weather: weatherNow,
+      focusRunning: focus.running,
+      focusMode: focus.mode,
+    });
     setInput("");
-    speak(answer);
+    if (local) {
+      appendExchange(text, local);
+      speak(local);
+      return;
+    }
+    const userMessage: Message = { id: Date.now(), role: "user", text };
+    setMessages((current) => [...current, userMessage]);
+    thinkingRef.current = true;
+    setThinking(true);
+    setVoiceHint("正在组织回答…");
+    const turns = [...messagesRef.current, userMessage].map((message) => ({ role: message.role, text: message.text }));
+    void completeChat(turns, settings.assistantName).then((answer) => {
+      if (!aliveRef.current) return;
+      setMessages((current) => [...current, { id: Date.now() + 1, role: "assistant", text: answer }]);
+      setVoiceHint("");
+      speak(answer);
+    }).catch((error: unknown) => {
+      if (!aliveRef.current) return;
+      const answer = chatFailureText(error);
+      setMessages((current) => [...current, { id: Date.now() + 1, role: "assistant", text: answer }]);
+      speak(answer);
+    }).finally(() => {
+      thinkingRef.current = false;
+      if (aliveRef.current) setThinking(false);
+    });
   };
 
   const submit = (event: FormEvent) => { event.preventDefault(); respond(input); };
@@ -312,7 +350,7 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   };
 
   const startListening = () => {
-    if (recognizing) return;
+    if (recognizing || thinking) return;
     if (listening) {
       utteranceRef.current?.stop();
       recognitionRef.current?.stop();
@@ -357,10 +395,10 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   return <div className={`assistant-page panel ${assistantFullscreen ? "assistant-fullscreen" : ""}`}>
     <section className="assistant-core">
       <header className="assistant-identity"><div><span className="eyebrow">LOCAL INTELLIGENCE / PROTOTYPE</span><input aria-label="助手名称" maxLength={16} value={settings.assistantName} onChange={(event) => setSettings((current) => ({ ...current, assistantName: event.target.value.slice(0, 16) }))} onBlur={() => setSettings((current) => ({ ...current, assistantName: current.assistantName.trim() || "贾维斯" }))} /></div><div className="assistant-identity-actions"><span className="assistant-local-badge"><i />{settings.voice.engine === "dashscope" ? "云端语音" : "系统语音"}</span><button title={assistantFullscreen ? "退出全屏" : "智能助手全屏"} onClick={() => setAssistantFullscreen(!assistantFullscreen)}><Icon name={assistantFullscreen ? "close" : "fullscreen"} size={16} /></button></div></header>
-      <div className={`assistant-orb-stage ${listening ? "listening" : ""} ${recognizing ? "recognizing" : ""} ${speaking ? "speaking" : ""}`}>
+      <div className={`assistant-orb-stage ${listening ? "listening" : ""} ${recognizing ? "recognizing" : ""} ${thinking ? "thinking" : ""} ${speaking ? "speaking" : ""}`}>
         <div className="assistant-light-core" aria-hidden="true"><i className="light-orbit orbit-a" /><i className="light-orbit orbit-b" /><i className="light-orbit orbit-c" /><span className="light-ribbon ribbon-a" /><span className="light-ribbon ribbon-b" /><b><i /></b></div>
         <div className="assistant-wave">{Array.from({ length: 24 }, (_, index) => <i key={index} style={{ "--bar": index } as React.CSSProperties} />)}</div>
-        <small>{listening ? "LISTENING" : recognizing ? "TRANSCRIBING" : speaking ? "RESPONDING" : "SYSTEM READY"}</small>
+        <small>{listening ? "LISTENING" : recognizing ? "TRANSCRIBING" : thinking ? "THINKING" : speaking ? "RESPONDING" : "SYSTEM READY"}</small>
       </div>
       <div className="assistant-quick-actions"><button onClick={onToggleFocus}><Icon name={focus.running ? "pause" : "timer"} size={15} />{focus.running ? "暂停专注" : "开始专注"}</button><button onClick={() => respond("今天的待办")}><Icon name="check" size={15} />今日概览</button><button onClick={() => void openCamera()}><Icon name="fullscreen" size={15} />视觉界面</button></div>
       {cameraError && <p className="assistant-camera-error">{cameraError}</p>}
@@ -368,8 +406,8 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     <section className="assistant-console">
       <header><div><span>CONVERSATION</span><strong>与 {settings.assistantName} 对话</strong></div><button title="清空对话" onClick={() => setMessages([])}><Icon name="trash" size={14} /></button></header>
       <div className="assistant-messages">{messages.map((message) => <article className={message.role} key={message.id}><small>{message.role === "assistant" ? settings.assistantName : "我"}</small><p>{message.text}</p></article>)}</div>
-      <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder={`问${settings.assistantName}关于今天的安排…`} /><button type="button" className={listening ? "active" : ""} disabled={recognizing} title={listening ? "结束并识别" : "语音提问"} onClick={startListening}><Icon name="volume" size={16} /></button><button type="submit" title="发送"><Icon name="chevron" size={16} /></button></form>
-      <footer className="voice-footnote"><span>点击麦克风后才会录音。云端语音需要本机密钥，没有密钥时使用系统语音。</span>{voiceHint && <em>{voiceHint}</em>}</footer>
+      <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder={`问${settings.assistantName}，或说说今天的安排…`} disabled={thinking} /><button type="button" className={listening ? "active" : ""} disabled={recognizing || thinking} title={listening ? "结束并识别" : "语音提问"} onClick={startListening}><Icon name="volume" size={16} /></button><button type="submit" title="发送" disabled={thinking}><Icon name="chevron" size={16} /></button></form>
+      <footer className="voice-footnote"><span>语音和对话各用各的本机密钥。没有对话密钥时，待办、天气和专注仍然可以问。</span>{voiceHint && <em>{voiceHint}</em>}</footer>
     </section>
     {cameraOpen && <div ref={cameraOverlayRef} className="assistant-camera-overlay" onPointerMove={(event) => { if (gestureStatus === "ready" || gestureStatus === "pinching") return; const rect = event.currentTarget.getBoundingClientRect(); setPointer({ x: Math.round((event.clientX - rect.left) / rect.width * 100), y: Math.round((event.clientY - rect.top) / rect.height * 100) }); }}>
       <video ref={videoRef} muted playsInline className={mirror ? "mirror" : ""} />

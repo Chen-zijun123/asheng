@@ -2,7 +2,7 @@ mod voice;
 
 use std::fs;
 use tauri::Manager;
-use voice::{clear_voice_secret, save_voice_secret, voice_proxy, voice_secret_status};
+use voice::{chat_secret_status, clear_chat_secret, clear_voice_secret, save_chat_secret, save_voice_secret, voice_proxy, voice_secret_status};
 
 #[cfg(desktop)]
 use tauri::{
@@ -246,6 +246,9 @@ pub fn run() {
             voice_secret_status,
             save_voice_secret,
             clear_voice_secret,
+            chat_secret_status,
+            save_chat_secret,
+            clear_chat_secret,
             voice_proxy
         ]);
 

@@ -13,7 +13,10 @@ import {
   parseVoiceId,
   sanitizeVoicePrefix,
 } from "./protocol";
+import { browserChatBase, browserChatKey, readChatSecretStatus } from "../assistant/chatSecrets";
 import { browserVoiceBase, browserVoiceKey, readVoiceSecretStatus } from "./secrets";
+
+export type CloudProfile = "voice" | "chat";
 
 type ProxyResponse = { status: number; contentType: string; bodyBase64: string };
 
@@ -50,21 +53,25 @@ export async function cloneVoiceSample(blob: Blob, label: string) {
   return parseVoiceId(payload);
 }
 
-async function postJson(path: string, body: unknown, headers: Record<string, string> = {}) {
+async function postJson(path: string, body: unknown, headers: Record<string, string> = {}, profile: CloudProfile = "voice") {
+  return dashscopePost(profile, path, body, headers);
+}
+
+export async function dashscopePost(profile: CloudProfile, path: string, body: unknown, headers: Record<string, string> = {}) {
   const encoded = new TextEncoder().encode(JSON.stringify(body));
-  const response = await requestBinary(await resolveUrl(path), "POST", encoded, { "Content-Type": "application/json", ...headers }, true);
+  const response = await requestBinary(await resolveUrl(profile, path), "POST", encoded, { "Content-Type": "application/json", ...headers }, true, profile);
   return { status: response.status, text: new TextDecoder().decode(response.bytes) };
 }
 
-async function resolveUrl(path: string) {
+async function resolveUrl(profile: CloudProfile, path: string) {
   if (isTauriRuntime()) {
-    const status = await readVoiceSecretStatus();
+    const status = profile === "chat" ? await readChatSecretStatus() : await readVoiceSecretStatus();
     return endpoint(status.baseUrl, path);
   }
-  return endpoint(browserVoiceBase(), path);
+  return endpoint(profile === "chat" ? browserChatBase() : browserVoiceBase(), path);
 }
 
-async function requestBinary(url: string, method: string, body: Uint8Array | undefined, headers: Record<string, string>, injectAuth: boolean) {
+async function requestBinary(url: string, method: string, body: Uint8Array | undefined, headers: Record<string, string>, injectAuth: boolean, profile: CloudProfile = "voice") {
   if (isTauriRuntime()) {
     const { invoke } = await import("@tauri-apps/api/core");
     const response = await invoke<ProxyResponse>("voice_proxy", {
@@ -73,20 +80,23 @@ async function requestBinary(url: string, method: string, body: Uint8Array | und
       headers,
       bodyBase64: body ? encodeBase64(body) : null,
       injectAuth,
+      profile,
     });
     return { status: response.status, contentType: response.contentType, bytes: decodeBase64(response.bodyBase64) };
   }
   const requestHeaders = { ...headers };
   if (injectAuth) {
-    const key = browserVoiceKey();
-    if (!key) throw new Error("未配置云端语音密钥");
+    const key = profile === "chat" ? browserChatKey() : browserVoiceKey();
+    if (!key) throw new Error(profile === "chat" ? "未配置对话密钥" : "未配置云端语音密钥");
     requestHeaders.Authorization = `Bearer ${key}`;
   }
   let response: Response;
   try {
     response = await fetch(url, { method, headers: requestHeaders, body: body ? new Blob([copyBytes(body)]) : undefined });
   } catch {
-    throw new Error("无法连接语音服务。浏览器调试若被跨域拦截，请改用桌面版。");
+    throw new Error(profile === "chat"
+      ? "无法连接对话服务。浏览器调试若被跨域拦截，请改用桌面版。"
+      : "无法连接语音服务。浏览器调试若被跨域拦截，请改用桌面版。");
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { status: response.status, contentType: response.headers.get("content-type") || "", bytes };

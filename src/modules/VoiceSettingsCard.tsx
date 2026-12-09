@@ -139,7 +139,7 @@ export function VoiceSettingsCard({ settings, setSettings }: {
     : "还没有密钥。可以先用系统语音，配置后再切换云端。";
 
   return <section className="settings-card panel voice-settings-card">
-    <div className="setting-title"><span className="glow-icon"><Icon name="volume" /></span><div><h3>智能助手语音</h3><p>回答仍由本机规则生成。云端使用百炼 CosyVoice 播报，并用短样本复刻音色；没有密钥时回到系统语音。</p></div></div>
+    <div className="setting-title"><span className="glow-icon"><Icon name="volume" /></span><div><h3>智能助手语音</h3><p>这里只保存识别、播报和复刻用的密钥。对话模型在上面单独配置，两套互不影响。</p></div></div>
     <div className="voice-engine-options" role="group" aria-label="语音来源">{([
       ["system", "系统语音", "Windows 语音识别与播报"],
       ["dashscope", "云端 CosyVoice", "识别、播报与音色复刻"],
@@ -152,9 +152,9 @@ export function VoiceSettingsCard({ settings, setSettings }: {
     {previewNote && <p className="voice-note">{previewNote}</p>}
 
     <div className="voice-key-form">
-      <label><span>DashScope API Key</span><input type="password" autoComplete="off" value={apiKey} placeholder={status?.configured ? "已配置，留空则不修改" : "sk- 开头的本机密钥"} onChange={(event) => setApiKey(event.target.value)} /></label>
+      <label><span>语音 API Key</span><input type="password" autoComplete="off" value={apiKey} placeholder={status?.configured ? "已配置，留空则不修改" : "只用于识别、播报和复刻"} onChange={(event) => setApiKey(event.target.value)} /></label>
       <label><span>接口地址（可选）</span><input value={baseUrl} placeholder={DASHSCOPE_DEFAULT_BASE} onChange={(event) => setBaseUrl(event.target.value)} /></label>
-      <div className="voice-inline-actions"><button type="button" className="secondary-button" disabled={savingSecret} onClick={() => void saveSecret()}>{savingSecret ? "保存中" : "保存到本机"}</button><button type="button" className="secondary-button" disabled={savingSecret || !status?.configured} onClick={() => void clearSecret()}>清除已保存密钥</button></div>
+      <div className="voice-inline-actions"><button type="button" className="secondary-button" disabled={savingSecret} onClick={() => void saveSecret()}>{savingSecret ? "保存中" : "保存语音密钥"}</button><button type="button" className="secondary-button" disabled={savingSecret || !status?.configured} onClick={() => void clearSecret()}>清除语音密钥</button></div>
       <p className="voice-note">{statusLine}</p>
       {secretError && <p className="voice-note error">{secretError}</p>}
       {secretNote && <p className="voice-note">{secretNote}</p>}

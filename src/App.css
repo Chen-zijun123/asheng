@@ -1872,8 +1872,8 @@ svg { flex: 0 0 auto; }
 .voice-footnote { display: grid; gap: 3px; padding: 6px 16px 8px; text-align: center; line-height: 1.45; }
 .voice-footnote em { color: var(--accent-bright); font-style: normal; }
 .assistant-console form button:disabled { opacity: .4; cursor: default; }
-.assistant-orb-stage.recognizing .assistant-orb { animation-duration: 1.35s; }
-.recognizing .assistant-wave i { animation: assistant-wave .9s ease-in-out infinite alternate; animation-delay: calc(var(--bar) * -31ms); }
+.assistant-orb-stage.recognizing .assistant-orb, .assistant-orb-stage.thinking .assistant-orb { animation-duration: 1.35s; }
+.recognizing .assistant-wave i, .thinking .assistant-wave i { animation: assistant-wave .9s ease-in-out infinite alternate; animation-delay: calc(var(--bar) * -31ms); }
 .voice-engine-options, .voice-choice-grid { margin-top: 14px; display: grid; gap: 8px; }
 .voice-engine-options { grid-template-columns: 1fr 1fr; }
 .voice-choice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -41,23 +41,59 @@ struct ResolvedVoiceConfig {
     base_url: String,
 }
 
-fn secrets_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
-    fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
-    Ok(data_dir.join("voice-secrets.json"))
+#[derive(Clone, Copy)]
+struct SecretProfile {
+    file_name: &'static str,
+    key_env: &'static str,
+    base_env: &'static str,
+    empty_key_message: &'static str,
+    missing_key_message: &'static str,
+    read_error: &'static str,
 }
 
-fn read_secrets(app: &tauri::AppHandle) -> Result<VoiceSecrets, String> {
-    let path = secrets_path(app)?;
+const VOICE_PROFILE: SecretProfile = SecretProfile {
+    file_name: "voice-secrets.json",
+    key_env: "DASHSCOPE_API_KEY",
+    base_env: "DASHSCOPE_BASE_URL",
+    empty_key_message: "请先填写语音密钥",
+    missing_key_message: "未配置云端语音密钥",
+    read_error: "无法读取本机语音密钥",
+};
+
+const CHAT_PROFILE: SecretProfile = SecretProfile {
+    file_name: "chat-secrets.json",
+    key_env: "DASHSCOPE_CHAT_API_KEY",
+    base_env: "DASHSCOPE_CHAT_BASE_URL",
+    empty_key_message: "请先填写对话密钥",
+    missing_key_message: "未配置对话密钥",
+    read_error: "无法读取本机对话密钥",
+};
+
+fn named_profile(name: Option<String>) -> Result<SecretProfile, String> {
+    match name.as_deref().unwrap_or("voice") {
+        "" | "voice" => Ok(VOICE_PROFILE),
+        "chat" => Ok(CHAT_PROFILE),
+        _ => Err("未知的本机配置".into()),
+    }
+}
+
+fn secrets_path(app: &tauri::AppHandle, profile: SecretProfile) -> Result<std::path::PathBuf, String> {
+    let data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
+    Ok(data_dir.join(profile.file_name))
+}
+
+fn read_secrets(app: &tauri::AppHandle, profile: SecretProfile) -> Result<VoiceSecrets, String> {
+    let path = secrets_path(app, profile)?;
     if !path.exists() {
         return Ok(VoiceSecrets::default());
     }
     let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    serde_json::from_str(&text).map_err(|error| format!("无法读取本机语音密钥：{error}"))
+    serde_json::from_str(&text).map_err(|error| format!("{}：{error}", profile.read_error))
 }
 
-fn write_secrets(app: &tauri::AppHandle, secrets: &VoiceSecrets) -> Result<(), String> {
-    let path = secrets_path(app)?;
+fn write_secrets(app: &tauri::AppHandle, profile: SecretProfile, secrets: &VoiceSecrets) -> Result<(), String> {
+    let path = secrets_path(app, profile)?;
     let temp = path.with_extension("json.tmp");
     let text = serde_json::to_string(secrets).map_err(|error| error.to_string())?;
     fs::write(&temp, text).map_err(|error| error.to_string())?;
@@ -67,10 +103,10 @@ fn write_secrets(app: &tauri::AppHandle, secrets: &VoiceSecrets) -> Result<(), S
     fs::rename(temp, path).map_err(|error| error.to_string())
 }
 
-fn resolve_config(app: &tauri::AppHandle) -> Result<ResolvedVoiceConfig, String> {
-    let stored = read_secrets(app)?;
+fn resolve_config(app: &tauri::AppHandle, profile: SecretProfile) -> Result<ResolvedVoiceConfig, String> {
+    let stored = read_secrets(app, profile)?;
     let file_key = stored.dashscope_api_key.trim();
-    let env_key = env_or_dotenv("DASHSCOPE_API_KEY");
+    let env_key = env_or_dotenv(profile.key_env);
     let api_key = if !file_key.is_empty() { file_key.to_string() } else { env_key.unwrap_or_default() };
     let source = if !file_key.is_empty() {
         "settings"
@@ -83,7 +119,7 @@ fn resolve_config(app: &tauri::AppHandle) -> Result<ResolvedVoiceConfig, String>
     let base_url = if !stored_base.is_empty() {
         normalize_base_url(stored_base)?
     } else {
-        env_or_dotenv("DASHSCOPE_BASE_URL")
+        env_or_dotenv(profile.base_env)
             .map(|value| normalize_base_url(&value))
             .transpose()?
             .filter(|value| !value.is_empty())
@@ -92,9 +128,8 @@ fn resolve_config(app: &tauri::AppHandle) -> Result<ResolvedVoiceConfig, String>
     Ok(ResolvedVoiceConfig { api_key, source: source.to_string(), base_url })
 }
 
-#[tauri::command]
-pub fn voice_secret_status(app: tauri::AppHandle) -> Result<VoiceSecretStatus, String> {
-    let config = resolve_config(&app)?;
+fn secret_status(app: &tauri::AppHandle, profile: SecretProfile) -> Result<VoiceSecretStatus, String> {
+    let config = resolve_config(app, profile)?;
     Ok(VoiceSecretStatus {
         configured: !config.api_key.is_empty(),
         source: config.source,
@@ -102,27 +137,55 @@ pub fn voice_secret_status(app: tauri::AppHandle) -> Result<VoiceSecretStatus, S
     })
 }
 
-#[tauri::command]
-pub fn save_voice_secret(app: tauri::AppHandle, api_key: String, base_url: String) -> Result<(), String> {
-    let mut secrets = read_secrets(&app)?;
+fn save_secret(app: &tauri::AppHandle, profile: SecretProfile, api_key: String, base_url: String) -> Result<(), String> {
+    let mut secrets = read_secrets(app, profile)?;
     let key = api_key.trim();
     if !key.is_empty() {
         validate_key(key)?;
         secrets.dashscope_api_key = key.to_string();
-    } else if secrets.dashscope_api_key.trim().is_empty() && env_or_dotenv("DASHSCOPE_API_KEY").is_none() {
-        return Err("请先填写 API Key".into());
+    } else if secrets.dashscope_api_key.trim().is_empty() && env_or_dotenv(profile.key_env).is_none() {
+        return Err(profile.empty_key_message.into());
     }
     secrets.base_url = normalize_base_url(&base_url)?;
-    write_secrets(&app, &secrets)
+    write_secrets(app, profile, &secrets)
 }
 
-#[tauri::command]
-pub fn clear_voice_secret(app: tauri::AppHandle) -> Result<(), String> {
-    let path = secrets_path(&app)?;
+fn clear_secret(app: &tauri::AppHandle, profile: SecretProfile) -> Result<(), String> {
+    let path = secrets_path(app, profile)?;
     if path.exists() {
         fs::remove_file(path).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn voice_secret_status(app: tauri::AppHandle) -> Result<VoiceSecretStatus, String> {
+    secret_status(&app, VOICE_PROFILE)
+}
+
+#[tauri::command]
+pub fn save_voice_secret(app: tauri::AppHandle, api_key: String, base_url: String) -> Result<(), String> {
+    save_secret(&app, VOICE_PROFILE, api_key, base_url)
+}
+
+#[tauri::command]
+pub fn clear_voice_secret(app: tauri::AppHandle) -> Result<(), String> {
+    clear_secret(&app, VOICE_PROFILE)
+}
+
+#[tauri::command]
+pub fn chat_secret_status(app: tauri::AppHandle) -> Result<VoiceSecretStatus, String> {
+    secret_status(&app, CHAT_PROFILE)
+}
+
+#[tauri::command]
+pub fn save_chat_secret(app: tauri::AppHandle, api_key: String, base_url: String) -> Result<(), String> {
+    save_secret(&app, CHAT_PROFILE, api_key, base_url)
+}
+
+#[tauri::command]
+pub fn clear_chat_secret(app: tauri::AppHandle) -> Result<(), String> {
+    clear_secret(&app, CHAT_PROFILE)
 }
 
 #[tauri::command]
@@ -133,6 +196,7 @@ pub fn voice_proxy(
     headers: HashMap<String, String>,
     body_base64: Option<String>,
     inject_auth: bool,
+    profile: Option<String>,
 ) -> Result<VoiceProxyResponse, String> {
     let method = method.trim().to_ascii_uppercase();
     if method != "GET" && method != "POST" {
@@ -152,9 +216,10 @@ pub fn voice_proxy(
         return Err("读取请求不能携带正文".into());
     }
     https_host(&url)?;
-    let config = resolve_config(&app)?;
+    let profile = named_profile(profile)?;
+    let config = resolve_config(&app, profile)?;
     if inject_auth && config.api_key.is_empty() {
-        return Err("未配置云端语音密钥".into());
+        return Err(profile.missing_key_message.into());
     }
     let mut request_headers = headers;
     request_headers.remove("Authorization");
@@ -347,7 +412,7 @@ fn parse_env_value(text: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{host_allowed, https_host, normalize_base_url, parse_env_value};
+    use super::{host_allowed, https_host, named_profile, normalize_base_url, parse_env_value, VOICE_PROFILE};
 
     #[test]
     fn allows_dashscope_and_result_hosts() {
@@ -363,6 +428,18 @@ mod tests {
         assert!(https_host("https://dashscope.aliyuncs.com/api/v1/services").is_ok());
         assert!(https_host("http://dashscope.aliyuncs.com").is_err());
         assert!(https_host("https://user:sk-test@dashscope.aliyuncs.com").is_err());
+    }
+
+    #[test]
+    fn chat_config_is_separate_from_voice() {
+        assert_eq!(named_profile(None).unwrap().file_name, "voice-secrets.json");
+        assert_eq!(named_profile(Some("voice".into())).unwrap().key_env, "DASHSCOPE_API_KEY");
+        let chat = named_profile(Some("chat".into())).unwrap();
+        assert_eq!(chat.file_name, "chat-secrets.json");
+        assert_eq!(chat.key_env, "DASHSCOPE_CHAT_API_KEY");
+        assert_eq!(chat.base_env, "DASHSCOPE_CHAT_BASE_URL");
+        assert_ne!(chat.key_env, VOICE_PROFILE.key_env);
+        assert!(named_profile(Some("shared".into())).is_err());
     }
 
     #[test]
