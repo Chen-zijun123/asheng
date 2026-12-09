@@ -40,7 +40,7 @@ export function buildTranscribeBody(audioDataUri: string) {
       messages: [{ role: "user", content: [{ audio: audioDataUri }] }],
     },
     parameters: {
-      asr_options: { language: "zh", enable_itn: true },
+      asr_options: { enable_itn: true },
     },
   };
 }

@@ -11,7 +11,8 @@ import { publicVoiceError, speakText, stopSpeaking } from "../voice/speak";
 
 type Message = { id: number; role: "assistant" | "user"; text: string };
 type GestureStatus = "off" | "loading" | "ready" | "pinching" | "lost" | "unavailable";
-type SpeechRecognitionEventLike = { results: ArrayLike<{ 0: { transcript: string } }> };
+type SpeechRecognitionResultLike = { isFinal: boolean; 0?: { transcript: string } };
+type SpeechRecognitionEventLike = { results: ArrayLike<SpeechRecognitionResultLike> };
 type SpeechRecognitionErrorLike = { error?: string };
 type SpeechRecognitionLike = {
   lang: string;
@@ -46,6 +47,8 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   const [recognizing, setRecognizing] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [sessionOn, setSessionOn] = useState(false);
+  const [liveCaption, setLiveCaption] = useState("");
   const [voiceHint, setVoiceHint] = useState("");
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState("");
@@ -63,6 +66,10 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   const aliveRef = useRef(true);
   const messagesRef = useRef(messages);
   const thinkingRef = useRef(false);
+  const speakingRef = useRef(false);
+  const listeningRef = useRef(false);
+  const sessionRef = useRef(false);
+  const handoffRef = useRef(false);
   const handLandmarkerRef = useRef<HandLandmarker | null>(null);
   const gestureFrameRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
@@ -98,6 +105,7 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      sessionRef.current = false;
       streamRef.current?.getTracks().forEach((track) => track.stop());
       recognitionRef.current?.stop();
       utteranceRef.current?.cancel();
@@ -209,10 +217,27 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     };
   }, [cameraOpen]);
 
+  const resumeSession = () => {
+    window.setTimeout(() => {
+      if (!sessionRef.current || !aliveRef.current || thinkingRef.current || speakingRef.current || listeningRef.current) return;
+      void listenTurn();
+    }, 0);
+  };
+
   const speak = (text: string) => {
+    speakingRef.current = true;
     void speakText(text, settings.voice, {
-      onStart: () => { if (aliveRef.current) setSpeaking(true); },
-      onEnd: () => { if (aliveRef.current) setSpeaking(false); },
+      onStart: () => {
+        if (!aliveRef.current) return;
+        setSpeaking(true);
+        setLiveCaption("");
+      },
+      onEnd: () => {
+        speakingRef.current = false;
+        if (!aliveRef.current) return;
+        setSpeaking(false);
+        resumeSession();
+      },
       onNotice: (message) => { if (aliveRef.current) setVoiceHint(message); },
     });
   };
@@ -262,8 +287,6 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     });
   };
 
-  const submit = (event: FormEvent) => { event.preventDefault(); respond(input); };
-
   const sayAssistant = (answer: string) => {
     setMessages((current) => [...current, { id: Date.now(), role: "assistant", text: answer }]);
     void speakText(answer, { ...settings.voice, engine: "system" }, {
@@ -273,94 +296,152 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     });
   };
 
-  const startSystemListen = () => {
+  const finishSession = () => {
+    sessionRef.current = false;
+    setSessionOn(false);
+    setLiveCaption("");
+    utteranceRef.current?.cancel();
+    recognitionRef.current?.stop();
+    stopSpeaking();
+    speakingRef.current = false;
+    listeningRef.current = false;
+    setListening(false);
+    setSpeaking(false);
+  };
+
+  const captureSystemUtterance = () => new Promise<"answered" | "retry" | "stop">((resolve) => {
     const speechWindow = window as unknown as { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor };
     const Constructor = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
     if (!Constructor) {
-      sayAssistant("当前系统没有提供语音识别能力，你仍然可以使用文字输入和语音播报。");
+      finishSession();
+      sayAssistant("当前系统没有提供语音识别。请在设置里保存语音密钥后，用云端识别进行连续会话。");
+      resolve("stop");
       return;
     }
+    let settled = false;
+    const finish = (result: "answered" | "retry" | "stop") => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
     const recognition = new Constructor();
     recognitionRef.current = recognition;
-    recognition.lang = "zh-CN";
-    recognition.interimResults = false;
+    recognition.interimResults = true;
     recognition.continuous = false;
-    let reported = false;
-    const reportFailure = (text: string) => {
-      if (reported) return;
-      reported = true;
-      setListening(false);
-      sayAssistant(text);
+    let latest = "";
+    recognition.onresult = (event) => {
+      if (settled || handoffRef.current) return;
+      let text = "";
+      let finalText = "";
+      for (let index = 0; index < event.results.length; index += 1) {
+        const piece = event.results[index]?.[0]?.transcript ?? "";
+        text += piece;
+        if (event.results[index]?.isFinal) finalText += piece;
+      }
+      latest = text.trim();
+      if (aliveRef.current) setLiveCaption(latest);
+      if (!finalText.trim()) return;
+      respond(finalText.trim());
+      finish("answered");
     };
-    recognition.onresult = (event) => respond(event.results[0]?.[0]?.transcript ?? "");
-    recognition.onend = () => setListening(false);
     recognition.onerror = (event) => {
-      setListening(false);
-      if (event.error === "aborted") return;
-      reportFailure(event.error === "no-speech" ? "没有听清，请靠近麦克风再试一次。" : "系统语音识别没有开始。你可以继续打字；配置云端密钥后，麦克风会改用云端识别。");
+      if (event.error === "aborted" || handoffRef.current) finish("stop");
+      else if (event.error === "no-speech") finish("retry");
+      else {
+        finishSession();
+        sayAssistant("系统语音识别没有开始。连续会话需要云端语音密钥。");
+        finish("stop");
+      }
+    };
+    recognition.onend = () => {
+      if (settled || handoffRef.current) finish("stop");
+      else if (latest) {
+        respond(latest);
+        finish("answered");
+      } else finish("retry");
     };
     try {
-      setListening(true);
       recognition.start();
     } catch {
-      reportFailure("系统语音识别没有开始。你可以继续打字；配置云端密钥后，麦克风会改用云端识别。");
+      finishSession();
+      sayAssistant("系统语音识别没有开始。连续会话需要云端语音密钥。");
+      finish("stop");
     }
-  };
+  });
 
-  const startCloudListen = async () => {
-    let status: VoiceSecretStatus;
-    try {
-      status = await readVoiceSecretStatus();
-    } catch (error) {
-      if (!aliveRef.current) return;
-      setVoiceHint(`无法读取本机语音配置，已改用系统语音。${publicVoiceError(error)}`);
-      startSystemListen();
-      return;
-    }
-    if (!aliveRef.current) return;
-    if (!status.configured) {
-      setVoiceHint("未配置云端密钥，已改用系统语音。");
-      startSystemListen();
-      return;
-    }
+  const captureCloudUtterance = async (): Promise<"answered" | "retry" | "stop"> => {
     const utterance = startUtteranceRecorder();
     utteranceRef.current = utterance;
-    setListening(true);
-    setVoiceHint("");
     try {
       const blob = await utterance.result;
-      if (!aliveRef.current) return;
       if (utteranceRef.current === utterance) utteranceRef.current = null;
-      setListening(false);
-      if (blob.size < 400) return;
+      if (!aliveRef.current || !sessionRef.current || handoffRef.current) return "stop";
+      if (blob.size < 400) return "retry";
       setRecognizing(true);
       const text = await transcribeUtterance(blob);
-      if (!aliveRef.current) return;
-      setRecognizing(false);
-      respond(text);
+      if (aliveRef.current) setRecognizing(false);
+      if (!aliveRef.current || !sessionRef.current || handoffRef.current) return "stop";
+      if (!text.trim()) return "retry";
+      setLiveCaption(text.trim());
+      respond(text.trim());
+      return "answered";
     } catch (error) {
-      if (!aliveRef.current) return;
-      setListening(false);
-      setRecognizing(false);
+      if (aliveRef.current) setRecognizing(false);
       const message = publicVoiceError(error);
-      if (!message || message.includes("已取消")) return;
-      const answer = message.includes("没有听清") || message.includes("麦克风") ? message : `语音识别没有完成。${message}`;
-      sayAssistant(answer);
+      if (!sessionRef.current || handoffRef.current || message.includes("已取消")) return "stop";
+      if (message.includes("没有听清")) return "retry";
+      finishSession();
+      sayAssistant(message.includes("麦克风") ? message : `语音识别没有完成。${message}`);
+      return "stop";
     }
   };
 
-  const startListening = () => {
-    if (recognizing || thinking) return;
-    if (listening) {
-      utteranceRef.current?.stop();
+  const listenTurn = async () => {
+    if (!sessionRef.current || !aliveRef.current || thinkingRef.current || speakingRef.current || listeningRef.current) return;
+    listeningRef.current = true;
+    setListening(true);
+    setLiveCaption("");
+    let outcome: "answered" | "retry" | "stop" = "stop";
+    try {
+      if (settings.voice.engine === "dashscope") {
+        let status: VoiceSecretStatus;
+        try {
+          status = await readVoiceSecretStatus();
+        } catch (error) {
+          if (aliveRef.current) setVoiceHint(`无法读取语音密钥，已改用系统识别。${publicVoiceError(error)}`);
+          outcome = await captureSystemUtterance();
+          return;
+        }
+        if (!sessionRef.current || !aliveRef.current) return;
+        if (!status.configured && aliveRef.current) setVoiceHint("未配置语音密钥，这一轮使用系统识别。");
+        outcome = status.configured ? await captureCloudUtterance() : await captureSystemUtterance();
+      } else {
+        outcome = await captureSystemUtterance();
+      }
+    } finally {
+      listeningRef.current = false;
+      handoffRef.current = false;
+      if (aliveRef.current) setListening(false);
+    }
+    if (outcome === "retry") window.setTimeout(() => resumeSession(), 250);
+  };
+
+  const beginSession = () => {
+    if (sessionRef.current || thinkingRef.current) return;
+    handoffRef.current = false;
+    sessionRef.current = true;
+    setSessionOn(true);
+    void listenTurn();
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (listeningRef.current) {
+      handoffRef.current = true;
+      utteranceRef.current?.cancel();
       recognitionRef.current?.stop();
-      return;
     }
-    if (settings.voice.engine === "dashscope") {
-      void startCloudListen();
-      return;
-    }
-    startSystemListen();
+    respond(input);
   };
 
   const openCamera = async () => {
@@ -398,7 +479,9 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
       <div className={`assistant-orb-stage ${listening ? "listening" : ""} ${recognizing ? "recognizing" : ""} ${thinking ? "thinking" : ""} ${speaking ? "speaking" : ""}`}>
         <div className="assistant-light-core" aria-hidden="true"><i className="light-orbit orbit-a" /><i className="light-orbit orbit-b" /><i className="light-orbit orbit-c" /><span className="light-ribbon ribbon-a" /><span className="light-ribbon ribbon-b" /><b><i /></b></div>
         <div className="assistant-wave">{Array.from({ length: 24 }, (_, index) => <i key={index} style={{ "--bar": index } as React.CSSProperties} />)}</div>
-        <small>{listening ? "LISTENING" : recognizing ? "TRANSCRIBING" : thinking ? "THINKING" : speaking ? "RESPONDING" : "SYSTEM READY"}</small>
+        <small>{listening ? "LISTENING" : recognizing ? "TRANSCRIBING" : thinking ? "THINKING" : speaking ? "RESPONDING" : "SYSTEM READY"}{sessionOn ? " 会话" : ""}</small>
+        <button type="button" className={`session-toggle ${sessionOn ? "active" : ""}`} onClick={() => sessionOn ? finishSession() : beginSession()}>{sessionOn ? "会话进行中 - 点击结束" : "开始语音会话"}</button>
+        {liveCaption && !speaking && <p className="assistant-live-caption">{liveCaption}</p>}
       </div>
       <div className="assistant-quick-actions"><button onClick={onToggleFocus}><Icon name={focus.running ? "pause" : "timer"} size={15} />{focus.running ? "暂停专注" : "开始专注"}</button><button onClick={() => respond("今天的待办")}><Icon name="check" size={15} />今日概览</button><button onClick={() => void openCamera()}><Icon name="fullscreen" size={15} />视觉界面</button></div>
       {cameraError && <p className="assistant-camera-error">{cameraError}</p>}
@@ -406,8 +489,8 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     <section className="assistant-console">
       <header><div><span>CONVERSATION</span><strong>与 {settings.assistantName} 对话</strong></div><button title="清空对话" onClick={() => setMessages([])}><Icon name="trash" size={14} /></button></header>
       <div className="assistant-messages">{messages.map((message) => <article className={message.role} key={message.id}><small>{message.role === "assistant" ? settings.assistantName : "我"}</small><p>{message.text}</p></article>)}</div>
-      <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder={`问${settings.assistantName}，或说说今天的安排…`} disabled={thinking} /><button type="button" className={listening ? "active" : ""} disabled={recognizing || thinking} title={listening ? "结束并识别" : "语音提问"} onClick={startListening}><Icon name="volume" size={16} /></button><button type="submit" title="发送" disabled={thinking}><Icon name="chevron" size={16} /></button></form>
-      <footer className="voice-footnote"><span>语音和对话各用各的本机密钥。没有对话密钥时，待办、天气和专注仍然可以问。</span>{voiceHint && <em>{voiceHint}</em>}</footer>
+      <form onSubmit={submit}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder={`问${settings.assistantName}，或说说今天的安排…`} disabled={thinking} /><button type="button" className={sessionOn ? "active" : ""} disabled={recognizing || thinking} title={sessionOn ? "结束语音会话" : "开始语音会话"} onClick={() => sessionOn ? finishSession() : beginSession()}><Icon name="volume" size={16} /></button><button type="submit" title="发送" disabled={thinking}><Icon name="chevron" size={16} /></button></form>
+      <footer className="voice-footnote"><span>点一次「开始语音会话」，说完会自动再听，直到你点击结束。语音和对话密钥仍然分开。</span>{voiceHint && <em>{voiceHint}</em>}</footer>
     </section>
     {cameraOpen && <div ref={cameraOverlayRef} className="assistant-camera-overlay" onPointerMove={(event) => { if (gestureStatus === "ready" || gestureStatus === "pinching") return; const rect = event.currentTarget.getBoundingClientRect(); setPointer({ x: Math.round((event.clientX - rect.left) / rect.width * 100), y: Math.round((event.clientY - rect.top) / rect.height * 100) }); }}>
       <video ref={videoRef} muted playsInline className={mirror ? "mirror" : ""} />

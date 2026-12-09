@@ -63,9 +63,11 @@ assertEqual(resolveCloudVoiceId({ cloudVoiceId: CLONE_VOICE_ID, clonedVoiceId: "
 const transcribe = buildTranscribeBody("data:audio/webm;base64,YQ==");
 assertEqual(transcribe.model, "qwen3-asr-flash", "asr model");
 assertEqual(transcribe.input.messages[0].content[0].audio, "data:audio/webm;base64,YQ==", "asr audio");
+assertEqual("language" in transcribe.parameters.asr_options, false, "asr is not locked to Chinese");
 const synth = buildSynthesizeBody("你好", "longanyang");
 assertEqual(synth.model, "cosyvoice-v3-flash", "tts model");
 assertEqual(synth.input.voice, "longanyang", "tts voice");
+assertEqual(buildSynthesizeBody("Guangzhou has been nice and cool lately.", "clone-1").input.voice, "clone-1", "english uses the same voice id");
 const clone = buildCloneBody("data:audio/wav;base64,YQ==", "asheng");
 assertEqual(clone.input.action, "create_voice", "clone action");
 assertEqual(clone.input.target_model, "cosyvoice-v3-flash", "clone target");

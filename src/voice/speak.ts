@@ -1,3 +1,4 @@
+import { prefersEnglish } from "../assistant/chatProtocol";
 import type { AssistantVoiceSettings } from "../models";
 import { synthesizeSpeech } from "./cloud";
 import { resolveCloudVoiceId } from "./protocol";
@@ -90,12 +91,15 @@ function playBytes(bytes: Uint8Array, mime: string, current: number, hooks: Spea
 function speakWithSystem(text: string, current: number, hooks: SpeakHooks) {
   if (!("speechSynthesis" in window)) return false;
   const utterance = new SpeechSynthesisUtterance(text);
+  const english = prefersEnglish(text);
   const applyVoice = () => {
     const voices = window.speechSynthesis.getVoices();
-    utterance.voice = voices.find((voice) => /zh-CN/i.test(voice.lang) && /Microsoft|Google/i.test(voice.name)) ?? voices.find((voice) => /zh/i.test(voice.lang)) ?? null;
+    utterance.voice = english
+      ? voices.find((voice) => /^en/i.test(voice.lang)) ?? null
+      : voices.find((voice) => /zh-CN/i.test(voice.lang) && /Microsoft|Google/i.test(voice.name)) ?? voices.find((voice) => /zh/i.test(voice.lang)) ?? null;
   };
   applyVoice();
-  utterance.lang = "zh-CN";
+  utterance.lang = english ? "en-US" : "zh-CN";
   utterance.rate = 0.92;
   utterance.pitch = 0.78;
   utterance.onstart = () => { if (current === token) hooks.onStart?.(); };

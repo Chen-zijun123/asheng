@@ -18,6 +18,8 @@ if (localAssistantAnswer("今天心情怎么样", context) !== null) throw new E
 if (!localAssistantAnswer("今天天气怎么样", context)?.includes("杭州")) throw new Error("weather stays local");
 assertEqual(localAssistantAnswer("你好", context)?.includes("贾维斯"), true, "plain greeting stays local");
 if (localAssistantAnswer("你好，帮我写一首短诗", context) !== null) throw new Error("greeting plus a request should go to chat");
+if (localAssistantAnswer("用英语说吧", context) !== null) throw new Error("language switch should go to chat with history");
+if (!localAssistantAnswer("What's the weather?", context)?.includes("degrees")) throw new Error("english weather stays on local data");
 if (!localAssistantAnswer("开始专注", context)?.includes("开始专注")) throw new Error("focus stays local");
 
 console.log("local reply checks passed");
