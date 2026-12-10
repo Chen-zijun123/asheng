@@ -4,8 +4,21 @@ const CLIP = "/assistant/asheng-ring-pingpong.mp4";
 const IDLE_TIME = 0.4;
 const PLATE = 30;
 const SOLID = 78;
+const LIGHT_HUE = 105;
+const HUE_DEGREES = LIGHT_HUE * 2;
+const HUE_SECTOR = Math.floor(HUE_DEGREES / 60) % 6;
+const HUE_MIX = 1 - Math.abs((HUE_DEGREES / 60) % 2 - 1);
 
-function liftPlate(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
+function recolorBlue(red: number, green: number, blue: number) {
+  const peak = Math.max(red, green, blue);
+  const floor = Math.min(red, green, blue);
+  const chroma = peak - floor;
+  const mix = chroma * HUE_MIX;
+  if (HUE_SECTOR === 3) return [floor, mix + floor, chroma + floor];
+  return [red, green, blue];
+}
+
+function paintFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, light: boolean) {
   const width = video.videoWidth;
   const height = video.videoHeight;
   if (!width || !height || video.readyState < 2) return;
@@ -19,15 +32,35 @@ function liftPlate(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   const frame = context.getImageData(0, 0, width, height);
   const pixels = frame.data;
   for (let index = 0; index < pixels.length; index += 4) {
-    const peak = Math.max(pixels[index], pixels[index + 1], pixels[index + 2]);
-    pixels[index + 3] = peak <= PLATE ? 0 : peak >= SOLID ? 255 : ((peak - PLATE) * 255) / (SOLID - PLATE);
+    const red = pixels[index];
+    const green = pixels[index + 1];
+    const blue = pixels[index + 2];
+    const peak = Math.max(red, green, blue);
+    if (!light) {
+      pixels[index + 3] = peak <= PLATE ? 0 : peak >= SOLID ? 255 : ((peak - PLATE) * 255) / (SOLID - PLATE);
+      continue;
+    }
+    const coverage = Math.min(255, Math.max(0, (peak - 55) * 3.2));
+    const chroma = Math.min(1, Math.max(0, (Math.max(green, blue) - red - 5) / 25));
+    pixels[index + 3] = coverage * chroma;
+    if (pixels[index + 3] === 0) continue;
+    const [nextRed, nextGreen, nextBlue] = recolorBlue(red, green, blue);
+    pixels[index] = nextRed;
+    pixels[index + 1] = nextGreen;
+    pixels[index + 2] = nextBlue;
   }
   context.putImageData(frame, 0, 0);
+}
+
+function themeIsLight() {
+  return document.documentElement.dataset.theme === "light";
 }
 
 export function RingFilm({ playing, level }: { playing: boolean; level: number }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lightRef = useRef(themeIsLight());
+  const paintRef = useRef<() => void>(() => undefined);
   const loud = Math.max(0, Math.min(1, level));
 
   useEffect(() => {
@@ -38,8 +71,9 @@ export function RingFilm({ playing, level }: { playing: boolean; level: number }
     let alive = true;
     const paint = () => {
       if (!alive) return;
-      liftPlate(video, canvas);
+      paintFrame(video, canvas, lightRef.current);
     };
+    paintRef.current = paint;
     const watch = () => {
       paint();
       if (!playing || video.paused) return;
@@ -57,10 +91,23 @@ export function RingFilm({ playing, level }: { playing: boolean; level: number }
     return () => {
       alive = false;
       window.cancelAnimationFrame(frame);
+      if (paintRef.current === paint) paintRef.current = () => undefined;
       video.removeEventListener("seeked", paint);
       video.removeEventListener("loadeddata", paint);
     };
   }, [playing]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const apply = () => {
+      lightRef.current = themeIsLight();
+      paintRef.current();
+    };
+    apply();
+    const observer = new MutationObserver(apply);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
