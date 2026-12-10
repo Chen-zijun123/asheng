@@ -1,6 +1,6 @@
 import { FilesetResolver, HandLandmarker, type NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { Dispatch, FormEvent, PointerEvent as ReactPointerEvent, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
-import { EnergyCore } from "./EnergyCore";
+import { RingFilm } from "./RingFilm";
 import { Icon } from "../Icon";
 import type { AppSettings, FocusState, Todo, WeatherNow } from "../models";
 import { chatFailureText, completeChat } from "../assistant/chat";
@@ -49,6 +49,7 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   const [thinking, setThinking] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [sessionOn, setSessionOn] = useState(false);
+  const [ringLevel, setRingLevel] = useState(0);
   const [liveCaption, setLiveCaption] = useState("");
   const [voiceHint, setVoiceHint] = useState("");
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -300,6 +301,7 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   const finishSession = () => {
     sessionRef.current = false;
     setSessionOn(false);
+    setRingLevel(0);
     setLiveCaption("");
     utteranceRef.current?.cancel();
     recognitionRef.current?.stop();
@@ -371,7 +373,9 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
   });
 
   const captureCloudUtterance = async (): Promise<"answered" | "retry" | "stop"> => {
-    const utterance = startUtteranceRecorder();
+    const utterance = startUtteranceRecorder({
+      onLevel: (value) => { if (aliveRef.current) setRingLevel(value); },
+    });
     utteranceRef.current = utterance;
     try {
       const blob = await utterance.result;
@@ -422,7 +426,10 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     } finally {
       listeningRef.current = false;
       handoffRef.current = false;
-      if (aliveRef.current) setListening(false);
+      if (aliveRef.current) {
+        setListening(false);
+        setRingLevel(0);
+      }
     }
     if (outcome === "retry") window.setTimeout(() => resumeSession(), 250);
   };
@@ -478,7 +485,7 @@ export function AssistantView({ settings, setSettings, todos, focus, weatherNow,
     <section className="assistant-core">
       <header className="assistant-identity"><div><span className="eyebrow">LOCAL INTELLIGENCE / PROTOTYPE</span><input aria-label="助手名称" maxLength={16} value={settings.assistantName} onChange={(event) => setSettings((current) => ({ ...current, assistantName: event.target.value.slice(0, 16) }))} onBlur={() => setSettings((current) => ({ ...current, assistantName: current.assistantName.trim() || "贾维斯" }))} /></div><div className="assistant-identity-actions"><span className="assistant-local-badge"><i />{settings.voice.engine === "dashscope" ? "云端语音" : "系统语音"}</span><button title={assistantFullscreen ? "退出全屏" : "智能助手全屏"} onClick={() => setAssistantFullscreen(!assistantFullscreen)}><Icon name={assistantFullscreen ? "close" : "fullscreen"} size={16} /></button></div></header>
       <div className={`assistant-orb-stage ${listening ? "listening" : ""} ${recognizing ? "recognizing" : ""} ${thinking ? "thinking" : ""} ${speaking ? "speaking" : ""}`}>
-        <EnergyCore active={listening || recognizing || thinking || speaking} />
+        <RingFilm playing={sessionOn} level={ringLevel} />
         <button type="button" className={`session-toggle ${sessionOn ? "active" : ""}`} onClick={() => sessionOn ? finishSession() : beginSession()}>{sessionOn ? "会话进行中 - 点击结束" : "开始语音会话"}</button>
         {liveCaption && !speaking && <p className="assistant-live-caption">{liveCaption}</p>}
       </div>

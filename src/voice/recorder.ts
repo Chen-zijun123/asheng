@@ -6,7 +6,7 @@ export type UtteranceRecorder = {
 
 const CANCELLED = "已取消录音";
 
-export function startUtteranceRecorder(options?: { maxMs?: number; silenceMs?: number; endOnSilence?: boolean }): UtteranceRecorder {
+export function startUtteranceRecorder(options?: { maxMs?: number; silenceMs?: number; endOnSilence?: boolean; onLevel?: (level: number) => void }): UtteranceRecorder {
   const maxMs = options?.maxMs ?? 20_000;
   const silenceMs = options?.silenceMs ?? 1_100;
   const endOnSilence = options?.endOnSilence ?? true;
@@ -80,7 +80,6 @@ export function startUtteranceRecorder(options?: { maxMs?: number; silenceMs?: n
         activeRecorder.stop();
         return;
       }
-      if (!endOnSilence) return;
       analyser.getByteTimeDomainData(samples);
       let energy = 0;
       for (const sample of samples) {
@@ -88,6 +87,8 @@ export function startUtteranceRecorder(options?: { maxMs?: number; silenceMs?: n
         energy += centered * centered;
       }
       const rms = Math.sqrt(energy / samples.length);
+      options?.onLevel?.(Math.max(0, Math.min(1, rms / 0.12)));
+      if (!endOnSilence) return;
       if (rms > 0.025) {
         speechAt = speechAt || now;
         quietAt = 0;
