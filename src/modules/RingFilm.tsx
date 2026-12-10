@@ -69,25 +69,32 @@ export function RingFilm({ playing, level }: { playing: boolean; level: number }
     if (!video || !canvas) return;
     let frame = 0;
     let alive = true;
+    let mediaTime = Number.isFinite(video.currentTime) ? video.currentTime : IDLE_TIME;
+    let lastTick = performance.now();
+    let lastSeek = 0;
     const paint = () => {
       if (!alive) return;
       paintFrame(video, canvas, lightRef.current);
     };
     paintRef.current = paint;
     const watch = () => {
-      paint();
-      if (!playing || video.paused) return;
+      if (!alive) return;
       frame = window.requestAnimationFrame(watch);
+      const now = performance.now();
+      const step = Math.min(0.05, (now - lastTick) / 1000);
+      lastTick = now;
+      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1.233;
+      mediaTime = (mediaTime + step * (video.playbackRate || 1)) % duration;
+      if (video.seeking || now - lastSeek < 32 || Math.abs(video.currentTime - mediaTime) < 0.015) return;
+      lastSeek = now;
+      video.currentTime = mediaTime;
     };
     video.addEventListener("seeked", paint);
     video.addEventListener("loadeddata", paint);
-    if (playing) {
-      void video.play().then(() => { if (alive) frame = window.requestAnimationFrame(watch); }).catch(() => undefined);
-    } else {
-      video.pause();
-      if (video.readyState >= 1 && Math.abs(video.currentTime - IDLE_TIME) > 0.04) video.currentTime = IDLE_TIME;
-      else paint();
-    }
+    video.pause();
+    if (playing) frame = window.requestAnimationFrame(watch);
+    else if (video.readyState >= 1 && Math.abs(video.currentTime - IDLE_TIME) > 0.04) video.currentTime = IDLE_TIME;
+    else paint();
     return () => {
       alive = false;
       window.cancelAnimationFrame(frame);
