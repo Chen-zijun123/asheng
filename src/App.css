@@ -1872,7 +1872,6 @@ svg { flex: 0 0 auto; }
 .voice-footnote { display: grid; gap: 3px; padding: 6px 16px 8px; text-align: center; line-height: 1.45; }
 .voice-footnote em { color: var(--accent-bright); font-style: normal; }
 .assistant-console form button:disabled { opacity: .4; cursor: default; }
-.ring-film-source { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .ring-film { width: auto; height: auto; max-width: min(100%, 760px); max-height: 100%; background: transparent; border: 0; outline: 0; display: block; pointer-events: none; }
 .assistant-orb-stage .assistant-live-caption { color: #e7fff8; }
 .session-toggle { justify-self: center; min-height: 34px; margin-top: 0; padding: 0 16px; border: 1px solid rgba(130, 255, 230, .35); border-radius: 999px; color: #e7fff8; background: rgba(4, 18, 16, .72); font-size: 12px; }

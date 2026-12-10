@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-const CLIP = "/assistant/asheng-ring-pingpong.mp4";
-const IDLE_TIME = 0.4;
+const FRAME_COUNT = 38;
+const CLIP_SECONDS = 1.233333;
+const IDLE_INDEX = 12;
 const PLATE = 30;
 const SOLID = 78;
 const LIGHT_HUE = 105;
@@ -18,19 +19,9 @@ function recolorBlue(red: number, green: number, blue: number) {
   return [red, green, blue];
 }
 
-function paintFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, light: boolean) {
-  const width = video.videoWidth;
-  const height = video.videoHeight;
-  if (!width || !height || video.readyState < 2) return;
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) return;
-  context.drawImage(video, 0, 0, width, height);
-  const frame = context.getImageData(0, 0, width, height);
-  const pixels = frame.data;
+function treat(source: ImageData, light: boolean) {
+  const copy = new ImageData(new Uint8ClampedArray(source.data), source.width, source.height);
+  const pixels = copy.data;
   for (let index = 0; index < pixels.length; index += 4) {
     const red = pixels[index];
     const green = pixels[index + 1];
@@ -49,60 +40,96 @@ function paintFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, light: b
     pixels[index + 1] = nextGreen;
     pixels[index + 2] = nextBlue;
   }
-  context.putImageData(frame, 0, 0);
+  return copy;
 }
 
 function themeIsLight() {
   return document.documentElement.dataset.theme === "light";
 }
 
+function loadFrame(index: number) {
+  const image = new Image();
+  image.src = `/assistant/ring-frames/${String(index).padStart(2, "0")}.png`;
+  return image.decode().then(() => image);
+}
+
 export function RingFilm({ playing, level }: { playing: boolean; level: number }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lightRef = useRef(themeIsLight());
+  const framesRef = useRef<{ dark: ImageData[]; light: ImageData[] } | null>(null);
+  const indexRef = useRef(IDLE_INDEX);
+  const rateRef = useRef(0.8);
   const paintRef = useRef<() => void>(() => undefined);
+  const [ready, setReady] = useState(false);
   const loud = Math.max(0, Math.min(1, level));
+  rateRef.current = 0.8 + loud * 0.9;
 
   useEffect(() => {
-    const video = videoRef.current;
+    let alive = true;
+    void Promise.all(Array.from({ length: FRAME_COUNT }, (_, index) => loadFrame(index))).then((images) => {
+      if (!alive) return;
+      const scratch = document.createElement("canvas");
+      scratch.width = images[0].naturalWidth;
+      scratch.height = images[0].naturalHeight;
+      const context = scratch.getContext("2d", { willReadFrequently: true });
+      if (!context) return;
+      const dark: ImageData[] = [];
+      const light: ImageData[] = [];
+      for (const image of images) {
+        context.drawImage(image, 0, 0);
+        const source = context.getImageData(0, 0, scratch.width, scratch.height);
+        dark.push(treat(source, false));
+        light.push(treat(source, true));
+      }
+      framesRef.current = { dark, light };
+      setReady(true);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!video || !canvas) return;
+    if (!canvas || !ready) return;
     let frame = 0;
     let alive = true;
-    let mediaTime = Number.isFinite(video.currentTime) ? video.currentTime : IDLE_TIME;
+    let mediaTime = (IDLE_INDEX + 0.5) * (CLIP_SECONDS / FRAME_COUNT);
     let lastTick = performance.now();
-    let lastSeek = 0;
-    const paint = () => {
-      if (!alive) return;
-      paintFrame(video, canvas, lightRef.current);
+    const draw = (index: number) => {
+      const pack = framesRef.current;
+      if (!pack) return;
+      const bitmap = (lightRef.current ? pack.light : pack.dark)[index];
+      if (!bitmap) return;
+      if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+      }
+      canvas.getContext("2d")?.putImageData(bitmap, 0, 0);
+      indexRef.current = index;
     };
+    const paint = () => draw(indexRef.current);
     paintRef.current = paint;
+    draw(playing ? indexRef.current : IDLE_INDEX);
+    if (!playing) return () => {
+      alive = false;
+      if (paintRef.current === paint) paintRef.current = () => undefined;
+    };
     const watch = () => {
       if (!alive) return;
       frame = window.requestAnimationFrame(watch);
       const now = performance.now();
       const step = Math.min(0.05, (now - lastTick) / 1000);
       lastTick = now;
-      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1.233;
-      mediaTime = (mediaTime + step * (video.playbackRate || 1)) % duration;
-      if (video.seeking || now - lastSeek < 32 || Math.abs(video.currentTime - mediaTime) < 0.015) return;
-      lastSeek = now;
-      video.currentTime = mediaTime;
+      mediaTime = (mediaTime + step * rateRef.current) % CLIP_SECONDS;
+      const index = Math.min(FRAME_COUNT - 1, Math.floor((mediaTime / CLIP_SECONDS) * FRAME_COUNT));
+      if (index !== indexRef.current) draw(index);
     };
-    video.addEventListener("seeked", paint);
-    video.addEventListener("loadeddata", paint);
-    video.pause();
-    if (playing) frame = window.requestAnimationFrame(watch);
-    else if (video.readyState >= 1 && Math.abs(video.currentTime - IDLE_TIME) > 0.04) video.currentTime = IDLE_TIME;
-    else paint();
+    frame = window.requestAnimationFrame(watch);
     return () => {
       alive = false;
       window.cancelAnimationFrame(frame);
       if (paintRef.current === paint) paintRef.current = () => undefined;
-      video.removeEventListener("seeked", paint);
-      video.removeEventListener("loadeddata", paint);
     };
-  }, [playing]);
+  }, [playing, ready]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -116,19 +143,10 @@ export function RingFilm({ playing, level }: { playing: boolean; level: number }
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !playing) return;
-    video.playbackRate = 0.8 + loud * 0.9;
-  }, [playing, loud]);
-
-  return <>
-    <video ref={videoRef} className="ring-film-source" src={CLIP} muted loop playsInline preload="auto" />
-    <canvas
-      ref={canvasRef}
-      className="ring-film"
-      aria-hidden="true"
-      style={playing ? { filter: `brightness(${(0.9 + loud * 0.6).toFixed(3)})` } : undefined}
-    />
-  </>;
+  return <canvas
+    ref={canvasRef}
+    className="ring-film"
+    aria-hidden="true"
+    style={playing ? { filter: `brightness(${(0.9 + loud * 0.6).toFixed(3)})` } : undefined}
+  />;
 }
