@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 type Vec3 = [number, number, number];
 
 const SPHERE = buildGeodesic(3);
-const DUST = buildRingParticles(4200);
+const STRANDS = buildStrands(1100);
 
 export function EnergyCore({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -31,7 +31,7 @@ export function EnergyCore({ active }: { active: boolean }) {
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.clearRect(0, 0, width, height);
-      const time = reduced ? 0.8 : (now - started) / 1000 * (activeRef.current ? 1.55 : 1);
+      const time = reduced ? 1.2 : (now - started) / 1000 * (activeRef.current ? 1.45 : 1);
       paintCore(context, width, height, time, activeRef.current);
       if (!reduced) frame = window.requestAnimationFrame(draw);
     };
@@ -44,75 +44,61 @@ export function EnergyCore({ active }: { active: boolean }) {
 
 function paintCore(context: CanvasRenderingContext2D, width: number, height: number, time: number, active: boolean) {
   const cx = width / 2;
-  const cy = height / 2;
+  const cy = height * 0.48;
   const unit = Math.min(width, height);
-  const ring = unit * 0.36;
-  const boost = active ? 1.25 : 1;
+  const ring = unit * 0.38;
+  const boost = active ? 1.2 : 1;
 
-  const haze = context.createRadialGradient(cx, cy, ring * 0.2, cx, cy, ring * 1.05);
-  haze.addColorStop(0, "rgba(18, 90, 86, 0.35)");
-  haze.addColorStop(0.55, "rgba(8, 40, 40, 0.12)");
-  haze.addColorStop(1, "rgba(0, 0, 0, 0)");
-  context.fillStyle = haze;
-  context.beginPath();
-  context.arc(cx, cy, ring * 1.05, 0, Math.PI * 2);
-  context.fill();
+  const corner = context.createRadialGradient(width * 0.18, height * 0.82, 0, width * 0.28, height * 0.78, unit * 0.55);
+  corner.addColorStop(0, "rgba(18, 92, 84, 0.55)");
+  corner.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = corner;
+  context.fillRect(0, 0, width, height);
 
-  context.lineWidth = 1;
-  for (const band of [0.46, 0.58, 0.7, 0.82]) {
-    context.strokeStyle = `rgba(110, 230, 214, ${band > 0.6 ? 0.14 : 0.08})`;
-    context.beginPath();
-    context.arc(cx, cy, ring * band, 0, Math.PI * 2);
-    context.stroke();
-  }
+  drawSoftArc(context, cx, cy, ring * 0.55, 0.15, "rgba(90, 210, 198, 0.1)");
+  drawSoftArc(context, cx, cy, ring * 0.68, -0.4, "rgba(110, 220, 206, 0.13)");
+  drawSoftArc(context, cx, cy, ring * 0.8, 0.8, "rgba(80, 190, 180, 0.08)");
 
-  drawPlasmaBand(context, cx, cy, ring, time, 0.9, 1.1, "rgba(16, 120, 114, 0.16)");
-  drawPlasmaBand(context, cx, cy, ring, time, 0.94, 1.06, `rgba(48, 210, 196, ${0.14 * boost})`);
-  strokePlasmaEdge(context, cx, cy, ring, time, 1, `rgba(70, 235, 220, ${0.22 * boost})`, Math.max(10, ring * 0.07));
-  strokePlasmaEdge(context, cx, cy, ring, time, 1.055, `rgba(210, 255, 248, ${0.95 * boost})`, 1.7);
-  strokePlasmaEdge(context, cx, cy, ring, time, 0.945, `rgba(170, 255, 240, ${0.7 * boost})`, 1.25);
+  drawRibbon(context, cx, cy, ring, time, 0.84, 1.1, `rgba(16, 145, 138, ${0.38 * boost})`);
+  drawRibbon(context, cx, cy, ring * 0.96, time, 0.9, 1.08, `rgba(64, 225, 210, ${0.22 * boost})`);
+  strokeRibbonEdge(context, cx, cy, ring, time, 1.1, `rgba(226, 255, 250, ${0.95 * boost})`, 1.8);
+  strokeRibbonEdge(context, cx, cy, ring, time, 0.84, `rgba(160, 255, 238, ${0.7 * boost})`, 1.3);
+  strokeRibbonEdge(context, cx, cy, ring * 0.96, time, 1.08, `rgba(190, 255, 244, ${0.55 * boost})`, 1.1);
 
   context.globalCompositeOperation = "lighter";
-  for (const particle of DUST) {
-    const spin = particle.angle + time * particle.speed;
-    const radius = ring * wavy(spin, time) * particle.band;
-    const x = cx + Math.cos(spin) * radius;
-    const y = cy + Math.sin(spin) * radius;
-    context.fillStyle = `rgba(${particle.color}, ${particle.alpha * boost})`;
-    context.fillRect(x, y, particle.size, particle.size);
+  context.lineCap = "round";
+  for (const strand of STRANDS) {
+    const angle = strand.angle + time * strand.speed;
+    const radius = ring * centerWave(angle, time) * (0.88 + strand.across * 0.2);
+    const length = strand.length;
+    const x1 = cx + Math.cos(angle) * radius;
+    const y1 = cy + Math.sin(angle) * radius;
+    const x2 = cx + Math.cos(angle + length) * radius;
+    const y2 = cy + Math.sin(angle + length) * radius;
+    context.strokeStyle = `rgba(${strand.color}, ${strand.alpha * boost})`;
+    context.lineWidth = strand.width;
+    context.beginPath();
+    context.moveTo(x1, y1);
+    context.lineTo(x2, y2);
+    context.stroke();
   }
   context.globalCompositeOperation = "source-over";
 
-  paintSphere(context, cx, cy, unit * 0.115, time);
+  paintSphere(context, cx, cy, unit * 0.112, time);
 }
 
-function drawPlasmaBand(context: CanvasRenderingContext2D, cx: number, cy: number, ring: number, time: number, inner: number, outer: number, color: string) {
-  const steps = 220;
-  context.beginPath();
-  for (let index = 0; index <= steps; index += 1) {
-    const angle = (index / steps) * Math.PI * 2;
-    const radius = ring * wavy(angle, time) * outer;
-    const x = cx + Math.cos(angle) * radius;
-    const y = cy + Math.sin(angle) * radius;
-    if (index === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
-  }
-  for (let index = steps; index >= 0; index -= 1) {
-    const angle = (index / steps) * Math.PI * 2;
-    const radius = ring * wavy(angle, time) * inner;
-    context.lineTo(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
-  }
-  context.closePath();
+function drawRibbon(context: CanvasRenderingContext2D, cx: number, cy: number, ring: number, time: number, inner: number, outer: number, color: string) {
+  traceBand(context, cx, cy, ring, time, inner, outer);
   context.fillStyle = color;
   context.fill();
 }
 
-function strokePlasmaEdge(context: CanvasRenderingContext2D, cx: number, cy: number, ring: number, time: number, scale: number, color: string, width: number) {
-  const steps = 220;
+function strokeRibbonEdge(context: CanvasRenderingContext2D, cx: number, cy: number, ring: number, time: number, scale: number, color: string, width: number) {
+  const steps = 240;
   context.beginPath();
   for (let index = 0; index <= steps; index += 1) {
     const angle = (index / steps) * Math.PI * 2;
-    const radius = ring * wavy(angle, time) * scale;
+    const radius = ring * centerWave(angle, time) * scale;
     const x = cx + Math.cos(angle) * radius;
     const y = cy + Math.sin(angle) * radius;
     if (index === 0) context.moveTo(x, y);
@@ -121,82 +107,96 @@ function strokePlasmaEdge(context: CanvasRenderingContext2D, cx: number, cy: num
   context.closePath();
   context.strokeStyle = color;
   context.lineWidth = width;
-  context.shadowColor = "rgba(80, 255, 230, 0.85)";
-  context.shadowBlur = 16;
+  context.shadowColor = "rgba(90, 255, 232, 0.8)";
+  context.shadowBlur = 14;
+  context.stroke();
+  context.shadowBlur = 0;
+}
+
+function traceBand(context: CanvasRenderingContext2D, cx: number, cy: number, ring: number, time: number, inner: number, outer: number) {
+  const steps = 240;
+  context.beginPath();
+  for (let index = 0; index <= steps; index += 1) {
+    const angle = (index / steps) * Math.PI * 2;
+    const radius = ring * centerWave(angle, time) * outer;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    if (index === 0) context.moveTo(x, y);
+    else context.lineTo(x, y);
+  }
+  for (let index = steps; index >= 0; index -= 1) {
+    const angle = (index / steps) * Math.PI * 2;
+    const thickness = 1 + 0.04 * Math.sin(angle * 4 + time * 0.5);
+    const radius = ring * centerWave(angle, time) * inner * thickness;
+    context.lineTo(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
+  }
+  context.closePath();
+}
+
+function centerWave(angle: number, time: number) {
+  return 1
+    + 0.045 * Math.sin(angle * 3 + time * 0.4)
+    + 0.026 * Math.sin(angle * 6 - time * 0.22);
+}
+
+function drawSoftArc(context: CanvasRenderingContext2D, cx: number, cy: number, radius: number, shift: number, color: string) {
+  context.beginPath();
+  context.arc(cx, cy, radius, shift, shift + Math.PI * 1.65);
+  context.strokeStyle = color;
+  context.lineWidth = 2.2;
+  context.shadowColor = "rgba(80, 210, 198, 0.45)";
+  context.shadowBlur = 10;
   context.stroke();
   context.shadowBlur = 0;
 }
 
 function paintSphere(context: CanvasRenderingContext2D, cx: number, cy: number, radius: number, time: number) {
-  const body = context.createRadialGradient(cx - radius * 0.2, cy - radius * 0.25, radius * 0.1, cx, cy, radius);
-  body.addColorStop(0, "rgba(170, 255, 244, 0.28)");
-  body.addColorStop(0.55, "rgba(40, 170, 160, 0.12)");
-  body.addColorStop(1, "rgba(10, 40, 40, 0.02)");
-  context.fillStyle = body;
+  const glass = context.createRadialGradient(cx - radius * 0.25, cy - radius * 0.3, radius * 0.05, cx, cy, radius * 1.05);
+  glass.addColorStop(0, "rgba(150, 255, 242, 0.16)");
+  glass.addColorStop(0.7, "rgba(20, 80, 78, 0.05)");
+  glass.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = glass;
   context.beginPath();
   context.arc(cx, cy, radius, 0, Math.PI * 2);
   context.fill();
 
-  const yaw = time * 0.32;
-  const pitch = 0.62 + Math.sin(time * 0.2) * 0.06;
+  const yaw = time * 0.28;
+  const pitch = 0.58 + Math.sin(time * 0.18) * 0.05;
   const projected = SPHERE.verts.map((vertex) => {
     const rotated = rotate(vertex, pitch, yaw);
     return { x: cx + rotated[0] * radius, y: cy + rotated[1] * radius, z: rotated[2] };
   });
-  for (const [a, b, c] of SPHERE.faces) {
-    const pa = projected[a];
-    const pb = projected[b];
-    const pc = projected[c];
-    const depth = (pa.z + pb.z + pc.z) / 3;
-    if (depth < -0.15) continue;
-    context.fillStyle = `rgba(130, 255, 236, ${0.05 + depth * 0.16})`;
-    context.beginPath();
-    context.moveTo(pa.x, pa.y);
-    context.lineTo(pb.x, pb.y);
-    context.lineTo(pc.x, pc.y);
-    context.closePath();
-    context.fill();
-  }
-  context.lineWidth = Math.max(0.45, radius / 90);
+  context.lineWidth = Math.max(0.7, radius / 78);
   for (const [start, end] of SPHERE.lines) {
     const a = projected[start];
     const b = projected[end];
     const depth = (a.z + b.z) / 2;
-    context.strokeStyle = `rgba(190, 255, 246, ${Math.max(0.08, 0.15 + depth * 0.55)})`;
+    context.strokeStyle = `rgba(168, 255, 242, ${Math.max(0.16, 0.22 + depth * 0.5)})`;
     context.beginPath();
     context.moveTo(a.x, a.y);
     context.lineTo(b.x, b.y);
     context.stroke();
   }
   for (const point of projected) {
-    if (point.z < 0) continue;
-    context.fillStyle = `rgba(230, 255, 252, ${0.25 + point.z * 0.7})`;
+    if (point.z < 0.05) continue;
+    context.fillStyle = `rgba(220, 255, 250, ${0.35 + point.z * 0.55})`;
     context.beginPath();
-    context.arc(point.x, point.y, 0.9 + point.z * 0.8, 0, Math.PI * 2);
+    context.arc(point.x, point.y, 0.7 + point.z * 0.45, 0, Math.PI * 2);
     context.fill();
   }
 }
 
-function wavy(angle: number, time: number) {
-  return 1
-    + 0.012 * Math.sin(angle * 3 + time * 0.35)
-    + 0.007 * Math.sin(angle * 6 - time * 0.22);
-}
-
-function buildRingParticles(count: number) {
-  const colors = ["126, 255, 232", "64, 214, 196", "186, 255, 244", "32, 168, 154"];
-  return Array.from({ length: count }, (_, index) => {
-    const seed = hash(index + 1);
-    return {
-      angle: seed * Math.PI * 2,
-      band: 0.975 + (hash(index + 19) - 0.5) * 0.07,
-      speed: 0.03 + hash(index + 7) * 0.03,
-      size: 0.4 + hash(index + 3) * 0.9,
-      alpha: 0.08 + hash(index + 11) * 0.22,
-      seed,
-      color: colors[index % colors.length],
-    };
-  });
+function buildStrands(count: number) {
+  const colors = ["186, 255, 246", "96, 230, 214", "40, 180, 168"];
+  return Array.from({ length: count }, (_, index) => ({
+    angle: hash(index + 1) * Math.PI * 2,
+    across: hash(index + 9),
+    speed: 0.05 + hash(index + 4) * 0.04,
+    length: 0.02 + hash(index + 6) * 0.045,
+    width: 0.6 + hash(index + 8) * 1.1,
+    alpha: 0.12 + hash(index + 12) * 0.38,
+    color: colors[index % colors.length],
+  }));
 }
 
 function buildGeodesic(frequency: number) {
@@ -219,12 +219,11 @@ function buildGeodesic(frequency: number) {
       const key = a < b ? `${a}:${b}` : `${b}:${a}`;
       const existing = cache.get(key);
       if (existing !== undefined) return existing;
-      const vertex = normalize([
+      verts.push(normalize([
         (verts[a][0] + verts[b][0]) / 2,
         (verts[a][1] + verts[b][1]) / 2,
         (verts[a][2] + verts[b][2]) / 2,
-      ]);
-      verts.push(vertex);
+      ]));
       const index = verts.length - 1;
       cache.set(key, index);
       return index;
@@ -247,7 +246,7 @@ function buildGeodesic(frequency: number) {
       lines.push([i, j]);
     }
   }
-  return { verts, lines, faces };
+  return { verts, lines };
 }
 
 function rotate(vertex: Vec3, pitch: number, yaw: number): Vec3 {
@@ -257,9 +256,7 @@ function rotate(vertex: Vec3, pitch: number, yaw: number): Vec3 {
   const z1 = -vertex[0] * sinYaw + vertex[2] * cosYaw;
   const cosPitch = Math.cos(pitch);
   const sinPitch = Math.sin(pitch);
-  const y2 = vertex[1] * cosPitch - z1 * sinPitch;
-  const z2 = vertex[1] * sinPitch + z1 * cosPitch;
-  return [x1, y2, z2];
+  return [x1, vertex[1] * cosPitch - z1 * sinPitch, vertex[1] * sinPitch + z1 * cosPitch];
 }
 
 function normalize(vertex: number[]): Vec3 {
