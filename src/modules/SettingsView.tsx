@@ -3,6 +3,8 @@ import { hideCompanionWindow, prepareNotifications, showCompanionWindow } from "
 import { Icon } from "../Icon";
 import type { AppSettings, ThemeMode, ThemeStyle, WeatherNow } from "../models";
 import { locateWeatherLocation, searchWeatherLocation } from "../weather";
+import { ChatSettingsCard } from "./ChatSettingsCard";
+import { VoiceSettingsCard } from "./VoiceSettingsCard";
 
 const styles: Array<{ id: ThemeStyle; name: string; note: string }> = [
   { id: "tech", name: "极简科技", note: "克制、清晰、冷静" },
@@ -64,9 +66,12 @@ export function SettingsView({ themeMode, setThemeMode, themeStyle, setThemeStyl
       ] as const).map(([id, label]) => <button key={id} className={settings.textSize === id ? "active" : ""} onClick={() => setSettings((current) => ({ ...current, textSize: id }))}>{label}</button>)}</div></div>
       <div className="companion-setting"><img src="/companions/zijun-chibi-human-v1.png" alt="灵宠人物预览" /><div><strong>桌面悬浮灵宠</strong><span>独立透明置顶窗口，可拖到桌面任意位置，并显示在浏览器、微信、文档等其他软件上方。</span><label><small>灵宠名字</small><input maxLength={12} value={settings.companionName} onChange={(event) => setSettings((current) => ({ ...current, companionName: event.target.value.slice(0, 12) }))} onBlur={() => setSettings((current) => ({ ...current, companionName: current.companionName.trim() || "小栖" }))} /></label><button className="companion-show-button" disabled={!settings.companionEnabled} onClick={() => void showCompanionWindow()}><Icon name="spark" size={13} />立即显示到桌面</button></div><label className="switch"><input type="checkbox" checked={settings.companionEnabled} onChange={(event) => { const checked = event.target.checked; setSettings((current) => ({ ...current, companionEnabled: checked })); if (checked) void showCompanionWindow(); else void hideCompanionWindow(); }} /><i /></label></div>
     </section>
+    <ChatSettingsCard />
+    <VoiceSettingsCard settings={settings} setSettings={setSettings} />
     <section className="settings-card panel">
       <div className="setting-title"><span className="glow-icon"><Icon name="folder" /></span><div><h3>本地数据</h3><p>待办、日记、笔记、白板与工作流均保存在本机。</p></div></div>
       <div className="data-path"><span>数据目录</span><code>%APPDATA%\com.novadesk.personal</code></div>
+      <p className="voice-note">对话密钥在 chat-secrets.json，语音密钥在 voice-secrets.json。清除其中一个不会动另一个，也都不会进入上面的 JSON 备份。</p>
       <div className="settings-actions"><button className="secondary-button" onClick={onBackup}>创建完整备份</button><label className="secondary-button restore-picker">从备份恢复<input type="file" accept=".json,application/json" onChange={(event) => onRestore(event.target.files?.[0])} /></label></div>
     </section>
     <section className="settings-card panel">

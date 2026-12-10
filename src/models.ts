@@ -174,6 +174,16 @@ export type FocusState = {
   focusMinutes: number;
 };
 
+export type VoiceEngine = "system" | "dashscope";
+
+export type AssistantVoiceSettings = {
+  engine: VoiceEngine;
+  speakReplies: boolean;
+  cloudVoiceId: string;
+  clonedVoiceId: string;
+  clonedVoiceLabel: string;
+};
+
 export type AppSettings = {
   notifications: boolean;
   reminderSound: boolean;
@@ -187,6 +197,7 @@ export type AppSettings = {
   companionEnabled: boolean;
   companionName: string;
   assistantName: string;
+  voice: AssistantVoiceSettings;
 };
 
 export type AppSnapshot = {
@@ -337,6 +348,13 @@ export const defaultSettings: AppSettings = {
   companionEnabled: false,
   companionName: "小栖",
   assistantName: "贾维斯",
+  voice: {
+    engine: "system",
+    speakReplies: true,
+    cloudVoiceId: "longanyang",
+    clonedVoiceId: "",
+    clonedVoiceLabel: "",
+  },
 };
 
 export function normalizeSettings(value: unknown): AppSettings {
@@ -353,6 +371,7 @@ export function normalizeSettings(value: unknown): AppSettings {
   const assistantName = typeof candidate.assistantName === "string" && candidate.assistantName.trim()
     ? candidate.assistantName.trim().slice(0, 16)
     : defaultSettings.assistantName;
+  const voice = normalizeVoice(candidate.voice);
   const location = candidate.weatherLocation && typeof candidate.weatherLocation === "object"
     && typeof candidate.weatherLocation.label === "string"
     && typeof candidate.weatherLocation.latitude === "number"
@@ -372,6 +391,23 @@ export function normalizeSettings(value: unknown): AppSettings {
     companionEnabled: candidate.companionEnabled ?? defaultSettings.companionEnabled,
     companionName,
     assistantName,
+    voice,
+  };
+}
+
+function normalizeVoice(value: unknown): AssistantVoiceSettings {
+  const voice = value && typeof value === "object" ? value as Partial<AssistantVoiceSettings> : {};
+  const cloudVoiceId = typeof voice.cloudVoiceId === "string" && voice.cloudVoiceId.trim()
+    ? voice.cloudVoiceId.trim().slice(0, 128)
+    : defaultSettings.voice.cloudVoiceId;
+  return {
+    engine: voice.engine === "dashscope" ? "dashscope" : "system",
+    speakReplies: voice.speakReplies !== false,
+    cloudVoiceId,
+    clonedVoiceId: typeof voice.clonedVoiceId === "string" ? voice.clonedVoiceId.trim().slice(0, 160) : "",
+    clonedVoiceLabel: typeof voice.clonedVoiceLabel === "string" && voice.clonedVoiceLabel.trim()
+      ? voice.clonedVoiceLabel.trim().slice(0, 16)
+      : "",
   };
 }
 
